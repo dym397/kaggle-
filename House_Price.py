@@ -2,7 +2,7 @@ import os
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 # 如果在 Jupyter 用，这行保留；如果在 .py 里跑，可以删掉这一行
-# %matplotlib inline
+%matplotlib inline
 
 import numpy as np
 import torch
@@ -11,6 +11,7 @@ from torch import nn
 from d2l import torch as d2l
 import matplotlib.pyplot as plt
 import pandas as pd
+import category_encoders as ce  # ⭐ 用于目标编码 Target Encoding
 
 # =========================
 # 1. 读入原始数据
@@ -82,8 +83,6 @@ print(all_features.dtypes.unique())
 # =========================
 # 5. 数值特征标准化（均值为0，方差为1）
 # =========================
-# temp_features=all_features
-# temp_features['Sold Price']=train_data['Sold Price']
 num_features = all_features.dtypes[
     (all_features.dtypes == 'float64') | (all_features.dtypes == 'int64')
 ].index
@@ -96,14 +95,14 @@ all_features[num_features] = all_features[num_features].apply(
 # =========================
 # 6. 相关性分析（可视化用，不影响后面训练）
 # =========================
-# corrPearson = all_features[num_features].corr(method="pearson")
+corrPearson = all_features[num_features].corr(method="pearson")
 
-# figure = plt.figure(figsize=(30, 25))
-# sns.heatmap(corrPearson, annot=True, cmap='RdYlGn', vmin=-1, vmax=+1)
-# plt.title("PEARSON")
-# plt.xlabel("COLUMNS")
-# plt.ylabel("COLUMNS")
-# plt.show()
+figure = plt.figure(figsize=(30, 25))
+sns.heatmap(corrPearson, annot=True, cmap='RdYlGn', vmin=-1, vmax=+1)
+plt.title("PEARSON")
+plt.xlabel("COLUMNS")
+plt.ylabel("COLUMNS")
+plt.show()
 
 # =========================
 # 7. 选择主要数值特征 + 文本特征 Type
@@ -111,34 +110,60 @@ all_features[num_features] = all_features[num_features].apply(
 # =========================
 main_num_features = [
     'Bathrooms', 'Full bathrooms', 'Tax assessed value',
-    'Annual tax amount', 'Listed Price', 'Last Sold Price','Elementary School Score','Middle School Score',
-    'High School Score'
+    'Annual tax amount', 'Listed Price', 'Last Sold Price'
 ]
 features = list(main_num_features)
 features.append('Type')  # 只保留 Type 这一个类别特征
 all_features = all_features[features]
-
-
-#对Tpye做one-hot编码
-all_features = pd.get_dummies(all_features, dummy_na=True)#把object类型的数据转为one-hot编码
 print("筛选后的特征列：", all_features.columns.tolist())
-print("all_features 形状(只保留9数值 + 1 文本）：", all_features.shape)
-#8.训练集的样本数
-num_train=train_data.shape[0]
+print("all_features 形状（只保留 6 数值 + 1 文本）：", all_features.shape)
+
+# =========================
+# 8. 将 all_features 划分回 train / test，对 Type 做目标编码
+# =========================
+num_train = train_data.shape[0]  # 训练集样本数
+
+# 划回 DataFrame（注意这里只是“按行号切回去”）
+train_features_df = all_features.iloc[:num_train].copy()
+test_features_df = all_features.iloc[num_train:].copy()
+
+# 标签（用于目标编码和训练）
+train_labels = train_data['Sold Price']
+
+# ------- ⭐ 目标编码（Target Encoding）开始 -------
+# 用训练集的标签对 'Type' 做目标编码：类别 -> 该类别的平均房价
+encoder = ce.TargetEncoder(cols=['Type'])
+
+# 在训练集上 fit + transform
+train_features_df['Type'] = encoder.fit_transform(
+    train_features_df['Type'],
+    train_labels
+)
+
+# 在测试集上只做 transform（不能再 fit，避免数据泄漏）
+test_features_df['Type'] = encoder.transform(test_features_df['Type'])
+# ------- ⭐ 目标编码结束 -------
+
+print("目标编码后 Type 示例（训练集前 5 行）：")
+print(train_features_df['Type'].head())
+
+# 此时 train_features_df / test_features_df 全部都是数值列
+print("train_features_df dtypes：")
+print(train_features_df.dtypes)
 
 # =========================
 # 9. 转为 tensor，准备喂给网络
 # =========================
 train_features = torch.tensor(
-    all_features[:num_train].values.astype(float),
+    train_features_df.values.astype(float),
     dtype=torch.float32
 )
 test_features = torch.tensor(
-    all_features[num_train:].values.astype(float),
+    test_features_df.values.astype(float),
     dtype=torch.float32
 )
 train_labels_tensor = torch.tensor(
-    train_data['Sold Price'].values.reshape(-1, 1),
+    train_labels.values.reshape(-1, 1),
     dtype=torch.float32
 )
 
@@ -259,4 +284,3 @@ def test(test_features_tensor):
 submission = test(test_features)
 submission.to_csv('submission.csv', index=False)
 print("预测结果已保存到 submission.csv")
-input("按回车键关闭程序...") 
